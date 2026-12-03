@@ -1,5 +1,6 @@
-gradio
+gradio>=5.16.0
 google-genai
 fpdf2
 arabic-reshaper
 python-bidi
+pillow>=10.0.0
