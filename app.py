@@ -71,23 +71,38 @@ SYSTEM_PROMPT = """
 - احسب الميل الحقيقي بالقانون: $\\tan(\\theta) = \\frac{\\text{Contour Interval}}{\\text{Strike Spacing}}$، والميل الظاهري بالقانون: $\\tan(\\alpha) = \\tan(\\theta) \\cdot \\sin(\\beta)$.
 """
 
+def extract_text_from_history_content(content):
+    """استخراج النص من سجل المحادثة سواء كان نصاً مباشراً أو قائمة كتل (Gradio 6)"""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts = []
+        for item in content:
+            if isinstance(item, dict) and "text" in item:
+                texts.append(item["text"])
+            elif isinstance(item, str):
+                texts.append(item)
+        return "\n".join(texts)
+    return ""
+
 def build_gemini_history(history):
     gemini_contents = []
     for msg in history:
-        role = "user" if msg["role"] == "user" else "model"
-        content = msg["content"]
-        if isinstance(content, str) and content.strip():
-            gemini_contents.append(
-                types.Content(role=role, parts=[types.Part.from_text(text=content)])
-            )
+        if isinstance(msg, dict):
+            role = "user" if msg.get("role") == "user" else "model"
+            text = extract_text_from_history_content(msg.get("content", ""))
+            if text.strip():
+                gemini_contents.append(
+                    types.Content(role=role, parts=[types.Part.from_text(text=text)])
+                )
     return gemini_contents
 
 def chat_with_zeta(message, history):
     global last_generated_pdf
     last_generated_pdf = None
 
-    user_text = message.get("text", "").strip()
-    files = message.get("files", [])
+    user_text = message.get("text", "").strip() if isinstance(message, dict) else str(message).strip()
+    files = message.get("files", []) if isinstance(message, dict) else []
 
     if not user_text and not files:
         return "يرجى كتابة سؤالك أو إرفاق ملف للبدء."
@@ -114,13 +129,12 @@ def chat_with_zeta(message, history):
                 system_instruction=SYSTEM_PROMPT,
                 temperature=0.3,
                 thinking_config=types.ThinkingConfig(thinking_budget=8192),
-                tools=[create_pdf_file, {"google_search": {}}],
+                tools=[create_pdf_file],
             )
         )
 
         reply_text = response.text or "✅ تم تنفيذ طلبك بنجاح."
 
-        # إذا تم إنشاء ملف PDF، نُرجعه مباشرة داخل الشات كملف قابل للتحميل مع النص
         if last_generated_pdf and os.path.exists(last_generated_pdf):
             return [reply_text, gr.File(value=last_generated_pdf)]
         
@@ -138,7 +152,6 @@ def chat_with_zeta(message, history):
 
 demo = gr.ChatInterface(
     fn=chat_with_zeta,
-    type="messages",
     title="Zeta AI",
     description="مساعدك المتكامل للتحليل العميق، قراءة وإنشاء ملفات PDF، تحليل الخرائط الجيولوجية، والبرمجة.",
     multimodal=True,
