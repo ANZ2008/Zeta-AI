@@ -2,147 +2,115 @@ import os
 import tempfile
 import gradio as gr
 from google import genai
-from google.genai import types
 from fpdf import FPDF
 import arabic_reshaper
 from bidi.algorithm import get_display
 
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+# إعداد عميل Gemini API تلقائياً من متغيرات البيئة (GEMINI_API_KEY أو API_KEY)
+api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("API_KEY")
+client = genai.Client(api_key=api_key) if api_key else None
 
-last_generated_pdf = None
 
-def format_arabic(text: str) -> str:
-    reshaped_text = arabic_reshaper.reshape(text)
-    return get_display(reshaped_text)
+def format_arabic_text(text: str) -> str:
+    """تشكيل وربط الحروف العربية وضبط اتجاه النص للـ PDF"""
+    reshaped = arabic_reshaper.reshape(text)
+    return get_display(reshaped)
 
-def create_pdf_file(title: str, content: str) -> str:
-    global last_generated_pdf
+
+def generate_pdf(content: str) -> str:
+    """تحويل النص الناتج إلى ملف PDF يدعم العربية"""
     pdf = FPDF()
     pdf.add_page()
-    pdf.set_auto_page_break(auto=True, margin=15)
 
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-    if os.path.exists(font_path):
-        pdf.add_font("DejaVu", "", font_path, uni=True)
-        pdf.set_font("DejaVu", size=16)
+    # البحث عن خط يدعم العربية في بيئة لينكس (Railway / Koyeb)
+    font_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    selected_font = next((p for p in font_paths if os.path.exists(p)), None)
+
+    if selected_font:
+        pdf.add_font("ArabicFont", "", selected_font, uni=True)
+        pdf.set_font("ArabicFont", size=12)
+        for line in content.split("\n"):
+            if line.strip():
+                formatted_line = format_arabic_text(line)
+                pdf.multi_cell(0, 8, txt=formatted_line, align="R")
+            else:
+                pdf.ln(4)
     else:
-        pdf.set_font("Arial", size=16)
+        # خط احتياطي في حال عدم توفر خطوط يونيكود على السيرفر
+        pdf.set_font("Arial", size=12)
+        pdf.multi_cell(0, 8, txt=content.encode("latin-1", "replace").decode("latin-1"))
 
-    is_arabic_title = any("\u0600" <= c <= "\u06FF" for c in title)
-    display_title = format_arabic(title) if is_arabic_title else title
-    pdf.cell(0, 12, txt=display_title, ln=True, align="R" if is_arabic_title else "L")
-    pdf.ln(5)
-
-    if os.path.exists(font_path):
-        pdf.set_font("DejaVu", size=11)
-    else:
-        pdf.set_font("Arial", size=11)
-
-    for line in content.split("\n"):
-        clean_line = line.replace("**", "").replace("##", "").replace("###", "").strip()
-        if not clean_line:
-            pdf.ln(4)
-            continue
-        is_ar = any("\u0600" <= c <= "\u06FF" for c in clean_line)
-        formatted_line = format_arabic(clean_line) if is_ar else clean_line
-        pdf.multi_cell(0, 8, txt=formatted_line, align="R" if is_ar else "L")
-
-    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf", prefix="Zeta_Report_")
+    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     pdf.output(temp_file.name)
-    last_generated_pdf = temp_file.name
-    return f"تم إنشاء ملف PDF بنجاح بعنوان: {title}"
+    return temp_file.name
 
-SYSTEM_PROMPT = """
-أنت Zeta، مساعد ذكاء اصطناعي متكامل ومتقدم، تنافس أقوى النماذج في التحليل، البرمجة، قراءة الملفات، وإنشاء التقارير.
-1. ادخل في صلب الإجابة فوراً دون مقدمات.
-2. نظم إجاباتك بالعناوين والجداول والنقاط.
-3. عند رفع ملفات PDF أو صور، اقرأها بدقة واستخرج المعلومات دون تأليف.
-4. عندما يطلب المستخدم إنشاء ملف PDF، استدعِ أداة `create_pdf_file(title, content)`.
-5. في الخرائط الجيولوجية: حدد الكنتورات، الفاصل الكنتوري، وطبق قاعدة الـ V، واحسب الميل الحقيقي بالقانون: $\\tan(\\theta) = \\frac{\\text{Contour Interval}}{\\text{Strike Spacing}}$.
-"""
 
-def build_gemini_history(history):
-    gemini_contents = []
-    for msg in history:
-        if isinstance(msg, dict):
-            role = "user" if msg.get("role") == "user" else "model"
-            content = msg.get("content", "")
-            if isinstance(content, str) and content.strip():
-                gemini_contents.append(
-                    types.Content(role=role, parts=[types.Part.from_text(text=content)])
-                )
-    return gemini_contents
+def process_request(user_prompt: str, system_instruction: str, export_pdf: bool):
+    if not client:
+        return "⚠️ خطأ: لم يتم العثور على مفتاح API. أضف GEMINI_API_KEY في إعدادات السيرفر.", None
 
-def chat_with_zeta(message, history):
-    global last_generated_pdf
-    last_generated_pdf = None
-
-    user_text = message.get("text", "").strip() if isinstance(message, dict) else str(message).strip()
-    files = message.get("files", []) if isinstance(message, dict) else []
-
-    if not user_text and not files:
-        return "يرجى كتابة سؤالك أو إرفاق ملف للبدء."
-
-    contents = build_gemini_history(history)
-    current_parts = []
-    uploaded_refs = []
+    if not user_prompt.strip():
+        return "الرجاء كتابة سؤالك أو طلبك أولاً.", None
 
     try:
-        for file_path in files:
-            uploaded_file = client.files.upload(file=file_path)
-            uploaded_refs.append(uploaded_file)
-            current_parts.append(uploaded_file)
-
-        if user_text:
-            current_parts.append(types.Part.from_text(text=user_text))
-
-        contents.append(types.Content(role="user", parts=current_parts))
+        config = {}
+        if system_instruction and system_instruction.strip():
+            config["system_instruction"] = system_instruction.strip()
 
         response = client.models.generate_content(
-            model="gemini-2.5-pro",
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                temperature=0.3,
-                thinking_config=types.ThinkingConfig(thinking_budget=8192),
-                tools=[create_pdf_file],
-            )
+            model="gemini-2.5-flash",
+            contents=user_prompt,
+            config=config if config else None,
         )
 
-        reply_text = response.text or "✅ تم تنفيذ طلبك بنجاح."
+        reply_text = response.text or "لم يتم إرجاع أي نص."
+        pdf_path = generate_pdf(reply_text) if export_pdf else None
 
-        if last_generated_pdf and os.path.exists(last_generated_pdf):
-            return [reply_text, gr.File(value=last_generated_pdf)]
-        
-        return reply_text
+        return reply_text, pdf_path
 
     except Exception as e:
-        return f"⚠️ حدث خطأ أثناء المعالجة:\n`{str(e)}`"
+        return f"❌ حدث خطأ أثناء المعالجة:\n{str(e)}", None
 
-    finally:
-        for ref in uploaded_refs:
-            try:
-                client.files.delete(name=ref.name)
-            except Exception:
-                pass
 
-demo = gr.ChatInterface(
-    fn=chat_with_zeta,
-    type="messages",
-    title="Zeta AI",
-    description="مساعدك المتكامل للتحليل العميق، قراءة وإنشاء ملفات PDF، تحليل الخرائط الجيولوجية، والبرمجة.",
-    multimodal=True,
-    textbox=gr.MultimodalTextbox(
-        file_count="multiple",
-        file_types=["image", ".pdf", ".txt", ".csv", ".md", ".py", ".json"],
-        placeholder="اكتب رسالتك، ارفع ملفات PDF للتحليل، أو اطلب إنشاء ملف PDF..."
-    ),
-    theme=gr.themes.Soft(
-        primary_hue="slate",
-        neutral_hue="zinc",
+# بناء واجهة Gradio
+with gr.Blocks(title="Zeta-AI", theme=gr.themes.Soft()) as demo:
+    gr.Markdown("# 🤖 Zeta-AI Assistant")
+    gr.Markdown("مساعدك الذكي المدعوم بـ Gemini مع إمكانية تصدير الردود كملف PDF.")
+
+    with gr.Row():
+        with gr.Column(scale=2):
+            prompt_input = gr.Textbox(
+                label="اكتب رسالتك أو سؤالك هنا",
+                placeholder="اكتب طلبك بالتفصيل...",
+                lines=5,
+            )
+            with gr.Accordion("إعدادات متقدمة (System Prompt)", open=False):
+                sys_input = gr.Textbox(
+                    label="توجيهات النظام (اختياري)",
+                    placeholder="مثال: أجب بأسلوب أكاديمي مختصر باللغة العربية...",
+                    lines=2,
+                )
+            pdf_checkbox = gr.Checkbox(label="تصدير النتيجة كملف PDF", value=False)
+            submit_btn = gr.Button("إرسال ✨", variant="primary")
+
+        with gr.Column(scale=3):
+            output_text = gr.Textbox(label="الرد", lines=12, interactive=False)
+            output_pdf = gr.File(label="تحميل ملف الـ PDF")
+
+    submit_btn.click(
+        fn=process_request,
+        inputs=[prompt_input, sys_input, pdf_checkbox],
+        outputs=[output_text, output_pdf],
     )
-)
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    demo.launch(server_name="0.0.0.0", server_port=port)
+    demo.launch(
+        server_name="0.0.0.0",
+        server_port=port,
+        ssr_mode=False,
+    )
