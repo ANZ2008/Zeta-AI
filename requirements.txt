@@ -1,2 +1,5 @@
-gradio
+gradio>=5.0.0
 google-genai
+fpdf2
+arabic-reshaper
+python-bidi
