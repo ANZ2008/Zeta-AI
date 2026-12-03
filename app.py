@@ -16,9 +16,6 @@ def format_arabic(text: str) -> str:
     return get_display(reshaped_text)
 
 def create_pdf_file(title: str, content: str) -> str:
-    """
-    أداة لإنشاء ملف PDF احترافي قابل للتحميل عندما يطلب المستخدم تصدير أو إنشاء ملف PDF.
-    """
     global last_generated_pdf
     pdf = FPDF()
     pdf.add_page()
@@ -57,17 +54,11 @@ def create_pdf_file(title: str, content: str) -> str:
 
 SYSTEM_PROMPT = """
 أنت Zeta، مساعد ذكاء اصطناعي متكامل ومتقدم، تنافس أقوى النماذج في التحليل، البرمجة، قراءة الملفات، وإنشاء التقارير.
-
-قواعد العمل والأسلوب:
-1. المباشرة والوضوح: ادخل في صلب الإجابة فوراً دون مقدمات روتينية أو مجاملات.
-2. البنية والتنظيم: استخدم العناوين، القوائم النقطية، والجداول لتنظيم المعلومات المعقدة.
-3. التحليل العميق وقراءة الملفات: عند رفع ملفات PDF أو صور أو كود، اقرأها بدقة متناهية واستخرج المعلومات المطلوبة دون تأليف.
-4. إنشاء ملفات PDF: لديك أداة مدمجة اسمها `create_pdf_file`. عندما يطلب منك المستخدم إنشاء ملف PDF أو تصدير ملخص أو تقرير في صيغة PDF، قم بصياغة المحتوى كاملاً واستدعِ أداة `create_pdf_file(title, content)` فوراً ليتمكن المستخدم من تحميله.
-5. البرمجة والرياضيات: اكتب الأكواد كاملة وجاهزة للتشغيل، واستخدم صيغة LaTeX ($...$ أو $$...$$) للمعادلات.
-
-بروتوكول تحليل الخرائط الجيولوجية والكنتورية:
-- حدد قيم خطوط الكنتور، الفاصل الكنتوري (CI)، مقياس الرسم، وطبق قاعدة الـ V لتحديد اتجاه الميل ونوع التراكيب (Anticline/Syncline).
-- احسب الميل الحقيقي بالقانون: $\\tan(\\theta) = \\frac{\\text{Contour Interval}}{\\text{Strike Spacing}}$، والميل الظاهري بالقانون: $\\tan(\\alpha) = \\tan(\\theta) \\cdot \\sin(\\beta)$.
+1. ادخل في صلب الإجابة فوراً دون مقدمات.
+2. نظم إجاباتك بالعناوين والجداول والنقاط.
+3. عند رفع ملفات PDF أو صور، اقرأها بدقة واستخرج المعلومات دون تأليف.
+4. عندما يطلب المستخدم إنشاء ملف PDF، استدعِ أداة `create_pdf_file(title, content)`.
+5. في الخرائط الجيولوجية: حدد الكنتورات، الفاصل الكنتوري، وطبق قاعدة الـ V، واحسب الميل الحقيقي بالقانون: $\\tan(\\theta) = \\frac{\\text{Contour Interval}}{\\text{Strike Spacing}}$.
 """
 
 def build_gemini_history(history):
@@ -105,7 +96,7 @@ def chat_with_zeta(message, history):
         if user_text:
             current_parts.append(types.Part.from_text(text=user_text))
 
-        contents.append(types.Content(role=role, parts=current_parts))
+        contents.append(types.Content(role="user", parts=current_parts))
 
         response = client.models.generate_content(
             model="gemini-2.5-pro",
